@@ -166,7 +166,7 @@ function geo(row,size,mid){const[g,,inf,b,uv]=row,P=[],N=[],U=[],R=[],I=[],p=PIV
 
 const iceU={ice:{value:null},front:{value:-9}};
 const man=new THREE.Group();scene.add(man);
-const parts=PIV.map((p,i)=>{const g=new THREE.Group();g.rotation.order='ZYX';man.add(g);return g}),caps=[],bodies=[];
+const parts=PIV.map((p,i)=>{const g=new THREE.Group();g.rotation.order='ZYX';man.add(g);return g}),caps=[],bodies=[],byRow=new Map();
 let icePx,shards=null,loot=[];
 
 function start([skin,ice,snow]){
@@ -184,10 +184,20 @@ function start([skin,ice,snow]){
    .replace('#include <emissivemap_fragment>','float rim=pow(1.-abs(dot(normal,normalize(vViewPosition))),3.);totalEmissiveRadiance+=iced*(diffuseColor.rgb*.1+vec3(.42,.62,1.)*rim*.22);')};
  const snowM=new THREE.MeshLambertMaterial({map:texOf(snow),emissive:0x2a3658});
  BOXES.forEach(r=>{const[g,t,,b]=r;if(!t){const m=new THREE.Mesh(geo(r,64),mat);m.castShadow=m.receiveShadow=true;parts[g].add(m);bodies.push(m)}
-  else{const mid=[(b[0]+b[3])/2,(b[1]+b[4])/2,(b[2]+b[5])/2],m=new THREE.Mesh(geo(r,16,mid),snowM);m.position.set(mid[0]-PIV[g][0],mid[1]-PIV[g][1],mid[2]-PIV[g][2]);m.castShadow=m.receiveShadow=true;parts[g].add(m);bodies.push(m);caps.push(m)}});
- // снег ложится сверху вниз: порядок по высоте в позе статуи
- pose(150,0);man.updateMatrixWorld(true);caps.forEach(m=>m.userData.y=m.getWorldPosition(V()).y);
- [...caps].sort((a,b)=>b.userData.y-a.userData.y).forEach((m,i)=>m.userData.at=132+i/caps.length*15);
+  else{const mid=[(b[0]+b[3])/2,(b[1]+b[4])/2,(b[2]+b[5])/2],m=new THREE.Mesh(geo(r,16,mid),snowM);m.position.set(mid[0]-PIV[g][0],mid[1]-PIV[g][1],mid[2]-PIV[g][2]);m.castShadow=m.receiveShadow=true;m.userData={g,b};byRow.set(r,m);parts[g].add(m);bodies.push(m);caps.push(m)}});
+ // снег как в майне: слой появляется сразу, без роста; сначала тонкий, потом полный, потом второй, потом свисающие края
+ pose(150,0);man.updateMatrixWorld(true);
+ const kinds=[[],[],[]];
+ caps.forEach(m=>{const u=m.userData,b=u.b;let hit=null;
+  BOXES.forEach(([g,t,inf,o])=>{if(t||!inf||g!==u.g)return;for(let f=0;f<6;f++){const n=face(o,0,f)[3];if(V(...n).transformDirection(parts[g].matrixWorld).y<.45)continue;
+   const a=n.findIndex(v=>v),s=n[a],P=(s>0?o[a+3]:o[a])+s*inf,lo=s>0?b[a]-P:P-b[a+3],th=b[a+3]-b[a];
+   const inside=[0,1,2].every(k=>k===a||(b[k]>=o[k]-inf-.01&&b[k+3]<=o[k+3]+inf+.01)),near=v=>Math.abs(lo-v)<.02||Math.abs(lo-v+inf)<.02;
+   const k=inside&&Math.abs(th-1)<.02?(near(0)?0:near(1)?1:-1):!inside&&th>1.5?2:-1;if(k>=0&&(!hit||k<hit.k))hit={k,a,s,th}}});
+  u.L=hit||{k:0,a:1,s:1,th:b[4]-b[1]};u.home=m.position.clone();kinds[u.L.k].push(m)});
+ const mess=(i,n)=>(i*7%n)/n; // порядок вразнобой, как падает снег
+ kinds[0].forEach((m,i,l)=>m.userData.at=[[131.5+mess(i,l.length)*3.5,.5],[137+mess(i+3,l.length)*3.5,1]]);
+ kinds[1].forEach((m,i,l)=>m.userData.at=[[141.8+mess(i,l.length)*2.4,1]]);
+ kinds[2].forEach((m,i,l)=>{const n=Math.round(m.userData.L.th),t=144.6+mess(i,l.length)*2;m.userData.at=[...Array(n)].map((_,j)=>[t+j*.9,(j+1)/n])});
  if(calm){T=150;playing=false}
  bPlay.textContent=playing?'Пауза':'С начала';last=performance.now();requestAnimationFrame(loop)}
 
@@ -203,7 +213,8 @@ function pose(T,now){
  const sh=ss(86,99,T)*(1-ss(102,108,T)),k=calm?0:now*.001; // дрожь
  man.position.set(Math.sin(k*61)*.28*sh,Math.abs(Math.cos(ph))*.7*(1-p)*ss(0,5,T),46-d);man.rotation.y=Math.sin(k*47)*.05*sh;
  iceU.front.value=T<103?-9:T>=130?60:mix(-3,37,(T-103)/27);
- caps.forEach(m=>{const g=cl((T-(m.userData.at||0))/3.2),s=g<=0?.0001:1-Math.pow(1-g,3)*(1-g*.6);m.scale.setScalar(s);m.visible=g>0});
+ caps.forEach(m=>{const u=m.userData;if(!u.at)return;let h=0;for(const[t,v]of u.at)if(T>=t)h=v;m.visible=h>0;if(!h)return;const{k,a,s,th}=u.L;
+  m.scale.setComponent(a,h);m.position.copy(u.home);m.position.setComponent(a,u.home.getComponent(a)+(k===2?1:-1)*s*th*(1-h)/2)});
 }
 
 // ---------- осколки, вещи, опыт ----------
@@ -220,9 +231,8 @@ function makeLoot(at){const cube=new THREE.BoxGeometry(1,1,1),o=new THREE.Object
   m.position.copy(at).add(V(0,14,0));const a=i*2.4;m.userData={v:V(Math.cos(a)*(16+i*1.6),40+(i*7)%26,Math.sin(a)*(14+i*1.5)),s:3,h:2.2+(i%3),i};scene.add(m);loot.push(m)}}
 function smash(dir){if(T<130||shards)return;man.updateMatrixWorld(true);
  const list=[],mid=V(0,14,man.position.z-4),rnd=(()=>{let s=77;return()=>(s=s*16807%2147483647)/2147483647})();
- BOXES.forEach(([g,t,inf,b,uv],bi)=>{if(!t&&inf)return;const M=parts[g].matrixWorld,q=parts[g].getWorldQuaternion(new THREE.Quaternion());
+ BOXES.forEach(row=>{const[g,t,inf,b,uv]=row;if(!t&&inf||t&&!byRow.get(row).visible)return;const M=parts[g].matrixWorld,q=parts[g].getWorldQuaternion(new THREE.Quaternion());
   const n=[0,1,2].map(k=>t?1:Math.max(1,Math.round((b[k+3]-b[k])/2)));
-  if(t&&!bodies.find(m=>caps.includes(m)&&m.visible))return;
   for(let i=0;i<n[0];i++)for(let j=0;j<n[1];j++)for(let k=0;k<n[2];k++){const id=[i,j,k],sz=n.map((c,a)=>(b[a+3]-b[a])/c),c=id.map((v,a)=>b[a]+sz[a]*(v+.5));let col='#eef5ff';
    if(!t){const f=k==0?0:k==n[2]-1?1:i==n[0]-1?2:i==0?3:j==n[1]-1?4:j==0?5:-1;col='#9abffc';
     if(f>=0){const[a,r,l]=face(b,0,f),pr=e=>{let s=0,z=0;for(let w=0;w<3;w++){const E=e[w]-a[w];s+=(c[w]-a[w])*E;z+=E*E}return cl(s/z,.01,.99)},u=Math.floor(mix(uv[f][0],uv[f][2],pr(r))),v=Math.floor(mix(uv[f][1],uv[f][3],pr(l))),o=(v*64+u)*4;col=`rgb(${icePx[o]},${icePx[o+1]},${icePx[o+2]})`}}
@@ -257,7 +267,7 @@ cv.addEventListener('wheel',e=>{e.preventDefault();dist=cl(dist*Math.exp(e.delta
 
 // ---------- ход ----------
 let T=0,playing=true,last=0,text='';
-const words=()=>shards?'Статуя разбита: вещи и опыт высыпались.':T<40?'Идёт к костру. Пока терпимо.':T<65?'Холод берёт своё: шаг короче.':T<89?'Костёр гаснет, он еле идёт.':T<100?'Дрожит, и это видят все вокруг.':T<130?'Замёрз насмерть. Лёд поднимается от ног.':T<149?'Сверху ложится снег.':'Ледяная статуя. Кликни по ней, чтобы разбить.';
+const words=()=>shards?'Статуя разбита: вещи и опыт высыпались.':T<40?'Идёт к костру. Пока терпимо.':T<65?'Холод берёт своё: шаг короче.':T<89?'Костёр гаснет, он еле идёт.':T<100?'Дрожит, и это видят все вокруг.':T<130?'Замёрз насмерть. Лёд поднимается от ног.':T<149?'Снег ложится слой за слоем.':'Ледяная статуя. Кликни по ней, чтобы разбить.';
 range.oninput=()=>{mend();T=+range.value;playing=false};
 bPlay.onclick=()=>{if(shards||T>=150){mend();T=0;playing=true;if(!own)yaw=2}else playing=!playing};
 bHit.onclick=()=>smash(V(Math.sin(yaw),.1,Math.cos(yaw)).multiplyScalar(-1).normalize());
@@ -265,15 +275,15 @@ const fogA=C('#dcb8d4'),fogB=C('#9fb4e2');
 function size(){const w=cv.clientWidth,h=cv.clientHeight;ren.setSize(w,h,false);cam.aspect=w/h;cam.setViewOffset(w,h,0,Math.min(70,h*.09),w,h);near=w/h<.8?1.3:1;cam.updateProjectionMatrix()}
 const ro=new ResizeObserver(size);ro.observe(cv);
 function loop(now){requestAnimationFrame(loop);const dt=Math.min(.04,(now-last)/1000);last=now;
- if(playing){T=Math.min(150,T+dt*(T<100?12.5:T<130?11:7));if(T>=150)playing=false}
+ if(playing){T=Math.min(150,T+dt*(T<100?12.5:T<130?11:2.5));if(T>=150)playing=false}
  if(!shards)pose(T,now);physics(dt,now);
- const c=cl(T/100),storm=ss(40,100,T)*(1-.45*ss(135,150,T)),fire=1-ss(25,97,T);
+ const c=cl(T/100),storm=ss(40,100,T)*(1-.45*ss(146,150,T)),fire=1-ss(25,97,T);
  skyU.k.value=storm*.85;scene.fog.color.copy(fogA).lerp(fogB,storm*.85);scene.fog.near=mix(140,70,storm);scene.fog.far=mix(540,360,storm);
  sun.intensity=mix(.74,.6,storm);amb.intensity=mix(.56,.64,storm);
  const fl=calm?1:1+.12*Math.sin(now*.013)+.08*Math.sin(now*.031);glow.intensity=1.05*fire*fl;
  flames.forEach(m=>{const u=m.userData,s=fire*(calm?1:1+.22*Math.sin(now*.009*(1+u.i*.23)+u.i*2)),h=u.h*s;m.visible=s>.04;m.scale.set(u.w*(.45+.55*s),h,u.w*(.45+.55*s));m.position.set(u.x,3+h/2,u.z);m.rotation.y=u.i*.5});
  puffs.forEach(m=>{const i=m.userData.i,k=((calm?0:now*.00016)+i/10)%1,on=ss(60,95,T)*(1-ss(118,140,T));m.visible=on>.02;m.position.set(F.x-k*k*26+Math.sin(i*4)*2,5+k*34,F.z+k*10);m.scale.setScalar(2+k*4.5);m.material.opacity=on*(1-k)*.5});
- steps.forEach(m=>m.visible=walkD(T)>m.userData.d);
+ steps.forEach(m=>m.visible=walkD(T)>m.userData.d&&T<132+m.userData.d*.3);
  if(!calm){const wx=mix(3,62,storm),wy=mix(13,34,storm);for(let i=0;i<NF;i++){const k=i*3,s=fs[i];fp[k]-=(wx*s-Math.sin(now*.001+i)*3)*dt;fp[k+1]-=wy*s*dt;fp[k+2]+=wx*.35*s*dt;if(fp[k+1]<0)fp[k+1]+=130;if(fp[k]<-150)fp[k]+=300;if(fp[k+2]>150)fp[k+2]-=300}fg.attributes.position.needsUpdate=true}
  fg.setDrawRange(0,Math.floor(mix(500,NF,storm)));
  if(!ptr.size){if(!calm)yaw+=vy+(playing&&T>100&&!own?(2.75-yaw)*.012:playing?.0011:.0004);vy*=.92}
